@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en-NZ">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Tide and Fishing</title>
+<meta name="theme-color" content="#0b4f7a">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Tide &amp; Fishing">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.png"><link rel="apple-touch-icon" href="icon.png">
+<link rel="stylesheet" href="vendor/leaflet.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>Tide and Fishing</h1>
+  <nav id="spots" aria-label="Saved spots"></nav>
+  <div class="tools"><button id="toMap">Map</button><button id="toSettings">Settings</button></div>
+</header>
+<main>
+  <section id="now" aria-live="polite"><p class="load">Loading…</p></section>
+  <section id="days" aria-label="Next 7 days"></section>
+  <section id="day"></section>
+  <aside>
+    <section id="mapBox"><h2>Map</h2><p class="hint">Tap the water to drop a pin, then save it.</p><div id="map"></div><div id="pin" hidden></div></section>
+  </aside>
+  <section id="settings"></section>
+</main>
+<footer>
+  <p><strong>A guide only.</strong> Forecasts can be wrong, especially near land and inside harbours. Check the <a href="https://www.metservice.com/marine">MetService marine forecast</a> and what you can see before you go. Not for navigation.</p>
+  <p>Wind, waves and weather: <a href="https://open-meteo.com/">Open-Meteo</a>. Tides: worked out from tables by <a href="https://www.linz.govt.nz/products-services/tides-and-tidal-streams/tide-predictions">Toitū Te Whenua LINZ</a>. Map: <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>.</p>
+</footer>
+<script src="vendor/leaflet.js"></script>
+<script src="vendor/astronomy.js"></script>
+<script type="module" src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,1 @@
+{"private":true,"type":"module","scripts":{"test":"node --test tests/core.test.mjs"},"devDependencies":{"astronomy-engine":"2.1.19"}}
