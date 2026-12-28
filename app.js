@@ -129,23 +129,30 @@ function chart(s, x, sky, hs, bs) {
   }
 }
 
-let map, marks, mapped
+let map, marks, mapped, moving = null
 function drawMap() {
   if (!map) {
     map = L.map('map', { zoomSnap: .5 }).setView([-36.4, 174.6], 8)
     L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 18, attribution: '&copy; OpenStreetMap contributors' }).addTo(map)
     marks = L.layerGroup().addTo(map)
-    map.on('click', e => drop(e.latlng.lat, e.latlng.wrap().lng))
+    map.on('click', e => { const p = e.latlng.wrap(); if (moving) { moving = { ...moving, lat: p.lat, lon: p.lng }; drawMap() } else drop(p.lat, p.lng) })
+    new ResizeObserver(() => map.invalidateSize()).observe($('#map'))
   }
   marks.clearLayers()
-  for (const s of [...spots, ...(temp ? [temp] : [])]) L.marker([s.lat, s.lon], { title: s.name, alt: s.name, icon: L.divIcon({ className: 'mk' + (s.id === cur ? ' sel' : '') }) }).on('click', () => choose(s.id)).addTo(marks)
+  for (const s of [...spots, ...(temp ? [temp] : [])]) {
+    const mv = moving?.id === s.id
+    const k = L.marker(mv ? [moving.lat, moving.lon] : [s.lat, s.lon], { title: s.name, alt: s.name, draggable: mv, icon: L.divIcon({ className: 'mk' + (mv ? ' moving' : s.id === cur ? ' sel' : '') }) }).addTo(marks)
+    if (mv) k.on('dragend', () => { const p = k.getLatLng().wrap(); moving = { ...moving, lat: p.lat, lon: p.lng } })
+    else k.on('click', () => { if (!moving) choose(s.id) })
+  }
   const s = spot(); if (s && mapped !== s.id) { if (mapped !== undefined && s !== temp) map.panTo([s.lat, s.lon]); mapped = s.id }
-  $('#pin').hidden = !temp
+  $('#pin').hidden = !temp && !moving; $('#move').hidden = !!temp || !!moving
+  if (moving) { $('#pin').innerHTML = `<p>Drag the pin for <strong>${esc(s.name)}</strong>, or tap the right place on the map.</p><div class="row"><button class="main" id="moveSave">Save position</button><button id="moveStop">Cancel</button></div>`; return }
   if (temp) $('#pin').innerHTML = `<label>Name for this pin<input id="pinName" value="${esc(temp.name)}" maxlength="40"></label><label>Type of water<select id="pinWater">${options(WATER, temp.water)}</select></label><div class="row"><button class="main" id="pinSave">Save spot</button><button id="pinDrop">Remove pin</button></div>`
 }
 const options = (o, v) => Object.entries(o).map(([k, n]) => `<option value="${esc(k)}"${String(v) === k ? ' selected' : ''}>${esc(n)}</option>`).join('')
 function drop(lat, lon) {
-  if (lat > -33.5 || lat < -48 || lon < 165.5 || lon > 179.4) { $('#mapBox .hint').textContent = 'That’s outside the area covered by NZ tide tables.'; return }
+  if (!inNZ(lat, lon)) { $('#mapBox .hint').textContent = 'That’s outside the area covered by NZ tide tables.'; return }
   const near = C.nearestPorts(ports, lat, lon, 1)[0]
   $('#mapBox .hint').textContent = `Nearest tide station: ${near.name}, ${Math.round(near.km)} km away.`
   temp = { id: 'pin' + Date.now(), name: 'New pin', lat: +lat.toFixed(3), lon: +lon.toFixed(3), port: near.id, water: 'open', adjust: 0, flood: null }
@@ -154,6 +161,16 @@ function drop(lat, lon) {
 function keep(name, water) {
   temp.name = (name || '').trim() || 'New spot'; temp.water = water || temp.water
   spots.push(temp); temp = null; save('spots', spots); save('cur', cur); render()
+}
+
+const inNZ = (lat, lon) => lat <= -33.5 && lat >= -48 && lon >= 165.5 && lon <= 179.4
+function big(on) { $('#mapBox').classList.toggle('full', on); $('#big').textContent = on ? 'Close map' : 'Full screen'; $('#big').setAttribute('aria-pressed', on) }
+function startMove() { const s = spot(); moving = { id: s.id, lat: s.lat, lon: s.lon }; map.setView([s.lat, s.lon], Math.max(map.getZoom(), 13)); drawMap() }
+function saveMove() {
+  const s = spot(); if (!inNZ(moving.lat, moving.lon)) { $('#mapBox .hint').textContent = 'That’s outside the area covered by NZ tide tables.'; return }
+  s.lat = +moving.lat.toFixed(4); s.lon = +moving.lon.toFixed(4); moving = null; save('spots', spots)
+  $('#mapBox .hint').textContent = `${s.name} moved. Its tide station is still ${ports.find(p => p.id === s.port)?.name || 'the nearest one'}.`
+  delete data[s.id]; render()
 }
 
 const DIRS = { '': 'Not set', 0: 'North', 45: 'North-east', 90: 'East', 135: 'South-east', 180: 'South', 225: 'South-west', 270: 'West', 315: 'North-west' }
@@ -191,7 +208,7 @@ async function render(full = true) {
   paint(); if (full) { drawMap(); drawSettings() }
   Promise.all(spots.filter(q => !data[q.id]).map(prepare)).then(drawSpots)
 }
-function choose(id) { cur = id; if (temp && id !== temp.id) temp = null; if (!temp) save('cur', id); render() }
+function choose(id) { cur = id; moving = null; if (temp && id !== temp.id) temp = null; if (!temp) save('cur', id); render() }
 const pack = () => btoa(unescape(encodeURIComponent(JSON.stringify({ spots, set })))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
 function unpack() {
   const m = location.hash.match(/^#s=(.+)/); if (!m) return
@@ -209,6 +226,10 @@ document.addEventListener('click', async e => {
   else if (b.dataset.day) { day = +b.dataset.day; const x = $('.strip').scrollLeft; drawDays(); $('.strip').scrollLeft = x; drawDay() }
   else if (b.id === 'toMap') $('#mapBox').scrollIntoView({ block: 'start' })
   else if (b.id === 'toSettings') $('#settings').scrollIntoView({ block: 'start' })
+  else if (b.id === 'big') big(!$('#mapBox').classList.contains('full'))
+  else if (b.id === 'move') startMove()
+  else if (b.id === 'moveSave') saveMove()
+  else if (b.id === 'moveStop') { moving = null; drawMap() }
   else if (b.id === 'retry') render(false)
   else if (b.id === 'keep') { $('#mapBox').scrollIntoView(); $('#pinName')?.select() }
   else if (b.id === 'pinSave') keep($('#pinName').value === 'New pin' ? '' : $('#pinName').value, $('#pinWater').value)
@@ -230,6 +251,7 @@ $('#settings').addEventListener('change', e => {
   }
   save('settings', set); paint()
 })
+addEventListener('keydown', e => { if (e.key === 'Escape') big(false) })
 let w = innerWidth
 addEventListener('resize', () => { if (innerWidth !== w && data[spot()?.id]) { w = innerWidth; drawDay() } })
 document.addEventListener('visibilitychange', () => { if (!document.hidden && ports.length) { if (day < C.dayOf(now())) day = C.dayOf(now()); for (const s of spots) if (s !== spot()) delete data[s.id]; render(false) } })
