@@ -91,7 +91,7 @@ export function hourCall(h, tide, spot, L) {
   rate(h.wind, L.windGo, L.windMax, `wind ${Math.round(h.wind)} kn`)
   rate(h.gust, L.gustGo, L.gustMax, `gusts ${Math.round(h.gust)} kn`)
   if (spot.water !== 'harbour') rate(h.wave, L.waveGo, L.waveMax, `waves ${h.wave.toFixed(1)} m`)
-  if (h.vis != null) { const nm = h.vis / 1852; const l = nm < 1 ? 2 : nm < 3 ? 1 : 0; if (l) { why.push({ l, text: l > 1 ? 'fog' : 'poor visibility' }); level = Math.max(level, l) } }
+  if (h.vis != null) { const nm = h.vis / 1852; const l = nm < 1 ? 2 : nm < 3 ? 1 : 0; if (l) { why.push({ l, text: l > 1 ? 'very poor visibility' : 'poor visibility' }); level = Math.max(level, l) } }
   if (h.code >= 95) { why.push({ l: 2, text: 'thunderstorms' }); level = 2 }
   let against = null
   if (spot.flood != null && tide) {
@@ -113,10 +113,12 @@ export function windowCall(hours, ev, spot, L, from, to, sky) {
   let level = Math.max(...cs.map(c => c.level)); const why = []
   const max = k => Math.max(...hs.map(h => h[k] ?? 0)), text = new Set(cs.filter(c => c.level === level).flatMap(c => c.why.map(w => w.split(' ')[0])))
   if (level) {
+    const at = w => cs.some(c => c.level === level && c.why[0] === w)
+    for (const w of ['thunderstorms', 'very poor visibility']) if (at(w)) why.push(w)
     if (text.has('gusts')) why.push(`gusts to ${Math.round(max('gust'))} kn`)
     if (text.has('wind') && cs.some(c => c.why.some(w => /^wind \d/.test(w)))) why.push(`wind to ${Math.round(max('wind'))} kn`)
     if (text.has('waves')) why.push(`waves to ${max('wave').toFixed(1)} m`)
-    for (const w of ['wind against tide', 'thunderstorms', 'fog', 'poor visibility']) if (cs.some(c => c.why.includes(w))) why.push(w)
+    for (const w of ['wind against tide', 'thunderstorms', 'very poor visibility', 'poor visibility']) if (!why.includes(w) && cs.some(c => c.why.includes(w))) why.push(w)
   }
   if (sky && (from < sky.sunrise - HOUR / 2 || to > sky.sunset)) { level = Math.max(level, 1); why.push('part of it is in the dark') }
   return { level, why, wind: max('wind'), gust: max('gust'), wave: max('wave') }
@@ -144,6 +146,12 @@ export function joinForecast(wx, sea) {
       wave: s.wave_height?.[j] ?? null, period: s.wave_period?.[j] ?? null, swell: s.swell_wave_height?.[j] ?? null, swellP: s.swell_wave_period?.[j] ?? null, sst: s.sea_surface_temperature?.[j] ?? null
     }
   })
+}
+// Near the coast the land and sea grid squares can disagree, so keep the stronger wind of the two.
+export function stronger(hours, water) {
+  const at = {}; (water?.hourly?.time || []).forEach((t, i) => { at[parse(t)] = i })
+  const top = (a, b) => a == null ? null : Math.max(a, b ?? a)
+  return hours.map(h => { const i = at[h.t]; return i == null ? h : { ...h, wind: top(h.wind, water.hourly.wind_speed_10m[i]), gust: top(h.gust, water.hourly.wind_gusts_10m[i]) } })
 }
 export const compass = d => ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'][Math.round(d / 45) % 8]
 export const sky = c => c == null ? '' : c >= 95 ? 'Thunder' : c >= 80 ? 'Showers' : c >= 71 && c <= 77 ? 'Snow' : c >= 61 ? 'Rain' : c >= 51 ? 'Drizzle' : c >= 45 ? 'Fog' : c === 3 ? 'Overcast' : c === 2 ? 'Part cloud' : c === 1 ? 'Mostly fine' : 'Fine'

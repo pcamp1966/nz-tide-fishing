@@ -33,3 +33,11 @@ test('a window takes its worst hour, and gaps give no call', () => {
   const c = C.windowCall(hs, [], open, L, 0, 4 * C.HOUR); assert.equal(c.level, 2); assert.deepEqual(c.why, ['gusts to 30 kn'])
   assert.equal(C.windowCall(hs, [], open, L, 0, 5 * C.HOUR).level, null)
 })
+test('very poor visibility leads the reason', () => {
+  const hs = [0, 1].map(i => ({ ...calm, t: i * C.HOUR, gust: 19, vis: i ? 1600 : 20000 }))
+  const c = C.windowCall(hs, [], open, L, 0, 2 * C.HOUR); assert.equal(c.level, 2); assert.equal(c.why[0], 'very poor visibility')
+})
+test('coastal wind takes the stronger of land and sea', () => {
+  const w = { hourly: { time: ['1970-01-01T00:00'], wind_speed_10m: [11], wind_gusts_10m: [7] } }
+  const r = C.stronger([calm, { ...calm, t: C.HOUR }], w); assert.equal(r[0].wind, 11); assert.equal(r[0].gust, 9); assert.equal(r[1].wind, 6); assert.equal(C.stronger([calm], null)[0].wind, 6)
+})

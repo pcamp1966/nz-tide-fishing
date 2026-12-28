@@ -23,15 +23,16 @@ const json = async u => { const r = await fetch(u); if (!r.ok) throw new Error(r
 const table = id => (tables[id] ??= json(`data/tides/${id}.json`).catch(e => { delete tables[id]; throw e }))
 
 async function forecast(s) {
-  const key = `fc:${s.lat},${s.lon}`, old = load(key)
+  const key = `fc:${s.lat},${s.lon},${s.water === 'harbour' ? 'h' : 'o'}`, old = load(key)
   if (old && Date.now() - old.at < 30 * MIN) return old
   const q = `latitude=${s.lat}&longitude=${s.lon}&timezone=Pacific%2FAuckland&forecast_days=7`
   try {
-    const [wx, sea] = await Promise.all([
+    const [wx, sea, water] = await Promise.all([
       json(`https://api.open-meteo.com/v1/forecast?${q}&wind_speed_unit=kn&hourly=temperature_2m,precipitation,weather_code,visibility,pressure_msl,wind_speed_10m,wind_gusts_10m,wind_direction_10m`),
-      json(`https://marine-api.open-meteo.com/v1/marine?${q}&hourly=wave_height,wave_period,swell_wave_height,swell_wave_period,sea_surface_temperature`).catch(() => null)
+      json(`https://marine-api.open-meteo.com/v1/marine?${q}&hourly=wave_height,wave_period,swell_wave_height,swell_wave_period,sea_surface_temperature`).catch(() => null),
+      s.water === 'harbour' ? null : json(`https://api.open-meteo.com/v1/forecast?${q}&wind_speed_unit=kn&cell_selection=sea&hourly=wind_speed_10m,wind_gusts_10m`).catch(() => null)
     ])
-    const f = { at: Date.now(), hours: C.joinForecast(wx, sea) }
+    const f = { at: Date.now(), hours: C.stronger(C.joinForecast(wx, sea), water) }
     save(key, f); return f
   } catch (e) { return old ? { ...old, error: e.message } : { at: 0, hours: [], error: e.message } }
 }
@@ -76,8 +77,9 @@ function drawDays() {
   const s = spot(), x = data[s.id], d0 = C.dayOf(now())
   $('#days').innerHTML = '<div class="strip">' + Array.from({ length: 7 }, (_, i) => {
     const d = d0 + i * DAY, hs = x.f.hours.filter(h => h.t >= d + 6 * HOUR && h.t < d + 18 * HOUR && h.gust != null)
+    const worst = [trip(s, d, 'am'), trip(s, d, 'pm')].sort((p, q) => (q.level ?? -1) - (p.level ?? -1))[0]
     const row = k => { const t = trip(s, d, k); return `<span>${k === 'am' ? 'Morning' : 'Afternoon'}</span><span class="${cls(t.level)}"><b>${C.callName(t.level)}</b></span>` }
-    return `<button data-day="${d}" aria-pressed="${d === day}"><b>${dayName(d)}</b>${row('am')}${row('pm')}<span class="small">${hs.length ? `gusts ${Math.round(Math.max(...hs.map(h => h.gust)))} kn` : ''}</span></button>`
+    return `<button data-day="${d}" aria-pressed="${d === day}"><b>${dayName(d)}</b>${row('am')}${row('pm')}<span class="small">${esc(worst.level ? worst.why[0] : hs.length ? `gusts to ${Math.round(Math.max(...hs.map(h => h.gust)))} kn` : '')}</span></button>`
   }).join('') + '</div>'
 }
 function drawDay() {
