@@ -1,4 +1,4 @@
-import * as C from './core.js'
+import * as C from './core.js?v=5'
 const { MIN, HOUR, DAY } = C, A = window.Astronomy, L = window.L
 const $ = s => document.querySelector(s)
 const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`)
