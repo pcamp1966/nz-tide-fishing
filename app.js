@@ -1,4 +1,4 @@
-import * as C from './core.js?v=5'
+import * as C from './core.js?v=6'
 const { MIN, HOUR, DAY } = C, A = window.Astronomy, L = window.L
 const $ = s => document.querySelector(s)
 const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`)
@@ -9,11 +9,13 @@ const load = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d }
 const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)) } catch {} }
 
 const START = [
-  { id: 'takahoa', name: 'Takahoa Bay', lat: -36.18, lon: 174.38, port: 'takahoa-bay', water: 'harbour', adjust: 0, flood: null },
-  { id: 'mangawhai', name: 'Mangawhai', lat: -36.08, lon: 174.61, port: 'mangawhai-heads', water: 'bar', adjust: 0, flood: null },
-  { id: 'takapuna', name: 'Takapuna', lat: -36.78, lon: 174.79, port: 'auckland', water: 'open', adjust: 0, flood: null }
+  { id: 'takahoa', name: 'Takahoa Bay', lat: -36.18, lon: 174.38, port: 'takahoa-bay', water: 'harbour', adjust: 0, flood: null, hours: 2 },
+  { id: 'mangawhai', name: 'Mangawhai', lat: -36.08, lon: 174.61, port: 'mangawhai-heads', water: 'bar', adjust: 0, flood: null, hours: 0 },
+  { id: 'takapuna', name: 'Takapuna', lat: -36.78, lon: 174.79, port: 'auckland', water: 'open', adjust: 0, flood: null, hours: 0 }
 ]
-let spots = load('spots', START), cur = load('cur', spots[0]?.id)
+// Spots saved before trip length existed
+const upgrade = s => ({ ...s, hours: s.hours ?? (s.id === 'takahoa' ? 2 : 0) })
+let spots = load('spots', START).map(upgrade), cur = load('cur', spots[0]?.id)
 let set = { limits: C.LIMITS, am: [6, 11], pm: [13, 18], ...load('settings', {}) }
 let ports = [], day = C.dayOf(now()), temp = null
 const data = {}, tables = {}
@@ -46,12 +48,19 @@ const old = d => Date.now() - d.f.at > 6 * HOUR
 const spot = () => spots.find(s => s.id === cur) || (temp?.id === cur ? temp : null) || spots[0]
 
 function trip(s, d, k) {
-  const x = data[s.id], [a, b] = set[k], from = d + a * HOUR, to = d + b * HOUR, sky = skyOf(s, d)
-  const hour = Math.floor(now() / HOUR) * HOUR, live = hour > from && hour < to ? hour : from // judge only what is left of a trip under way
-  const c = old(x) ? { level: null, why: [x.f.at ? 'the saved forecast is over 6 hours old' : 'no forecast loaded'] } : C.windowCall(x.f.hours, x.ev, s, set.limits, live, to, sky)
-  return { ...c, from, to, k, fish: C.fishScore(sky, x.ev, from, to), when: `${dayName(d)} ${k === 'am' ? 'morning' : 'afternoon'}` }
+  const x = data[s.id], [a, b] = set[k], open = d + a * HOUR, to = d + b * HOUR, sky = skyOf(s, d)
+  const len = Math.min(s.hours || 0, b - a), hour = Math.floor(now() / HOUR) * HOUR
+  const from = Math.min(Math.max(open, hour), Math.max(open, to - (len || 1) * HOUR)) // judge only what is left of today
+  const when = `${dayName(d)} ${k === 'am' ? 'morning' : 'afternoon'}`, past = to - (len || 1) * HOUR < hour
+  const none = old(x) ? { level: null, why: [x.f.at ? 'the saved forecast is over 6 hours old' : 'no forecast loaded'] } : null
+  if (len) {
+    const t = C.bestTrip(none ? [] : x.f.hours, x.ev, s, set.limits, sky, from, to, len)
+    return { ...t, ...none, k, when, past, len }
+  }
+  return { ...(none || C.windowCall(x.f.hours, x.ev, s, set.limits, from, to, sky)), from: past ? open : from, to, fish: C.bestFishing(sky, x.ev, from, to), k, when, past, len }
 }
-const trips = s => Array.from({ length: 7 }, (_, i) => C.dayOf(now()) + i * DAY).flatMap(d => [trip(s, d, 'am'), trip(s, d, 'pm')]).filter(t => t.to - HOUR > now())
+const trips = s => Array.from({ length: 7 }, (_, i) => C.dayOf(now()) + i * DAY).flatMap(d => [trip(s, d, 'am'), trip(s, d, 'pm')]).filter(t => !t.past)
+const span = t => `${t12(t.from)} to ${t12(t.to)}`
 const cls = l => l == null ? 'cx' : 'c' + l
 const cap = s => s[0].toUpperCase() + s.slice(1)
 const because = t => t.level === 0 ? `Wind to ${Math.round(t.wind)} kn, gusts to ${Math.round(t.gust)}.` : cap(t.why.join(', ')) + '.'
@@ -65,11 +74,12 @@ function drawSpots() {
 function drawNow() {
   const s = spot(), x = data[s.id], ts = trips(s), t = ts[0], go = ts.find(q => q.level === 0)
   const e = x.ev.find(q => q.t > now()), h = x.f.hours.findLast?.(q => q.t <= now())
-  let out = `<h2>${esc(s.name)}</h2><p class="call ${cls(t.level)}">${C.callName(t.level)} ${t.level == null ? '' : 'for ' + t.when.toLowerCase().replace(/^today /, 'this ')}</p><p class="lead">${esc(because(t))}`
-  if (t.level !== 0 && t.level != null) out += go ? ` Next go: <strong>${esc(go.when)}</strong>.` : ' No go in the next 7 days.'
+  let out = `<h2>${esc(s.name)}</h2><p class="call ${cls(t.level)}">${C.callName(t.level)} ${t.level == null ? '' : 'for ' + t.when.toLowerCase().replace(/^today /, 'this ')}</p>${t.len && t.level != null ? `<p class="lead"><strong>Best ${t.len} hours: ${span(t)}</strong></p>` : ''}<p class="lead">${esc(because(t))}`
+  if (t.level !== 0 && t.level != null) out += go ? ` Next go: <strong>${esc(go.when)}${go.len ? `, ${span(go)}` : ''}</strong>.` : ' No go in the next 7 days.'
   out += `</p><p>${h && !old(x) ? `Wind now ${C.compass(h.dir)} ${Math.round(h.wind)} kn, gusts ${Math.round(h.gust)}. ` : ''}${e ? `${e.high ? 'High' : 'Low'} tide at <strong>${t12(e.t)}</strong>${C.dayOf(e.t) > C.dayOf(now()) ? ' tomorrow' : ''}.` : ''}</p>`
   if (x.f.error) out += `<p class="warn">${esc(x.f.error)} ${x.f.at ? `Showing the forecast saved ${t12(C.toNZ(new Date(x.f.at)))}.` : 'Tides and bite times still work.'} <button id="retry">Try again</button></p>`
-  if (s.water === 'bar') out += `<p class="warn"><strong>Bar crossing not included in this call.</strong> Bars are most dangerous around low tide and when swell meets the outgoing tide. Look at it before you commit.</p>`
+  if (s.flood == null) out += `<div class="warn"><strong>Wind against tide isn’t in this call yet.</strong> It can make the water much rougher than the forecast. Which way does the incoming tide run here?<select id="askFlood" aria-label="Incoming tide runs towards">${options(DIRS, '')}</select></div>`
+  if (s.water === 'bar') out += `<p class="warn"><strong>A go here doesn’t clear the bar.</strong> The call is held at caution on the outgoing tide, near low tide and when swell is up, but it can’t see the bar itself. Look at it before you commit.</p>`
   if (s === temp) out += `<p><button class="main" id="keep">Save this spot</button></p>`
   $('#now').innerHTML = out
 }
@@ -78,17 +88,17 @@ function drawDays() {
   $('#days').innerHTML = '<div class="strip">' + Array.from({ length: 7 }, (_, i) => {
     const d = d0 + i * DAY, hs = x.f.hours.filter(h => h.t >= d + 6 * HOUR && h.t < d + 18 * HOUR && h.gust != null)
     const worst = [trip(s, d, 'am'), trip(s, d, 'pm')].sort((p, q) => (q.level ?? -1) - (p.level ?? -1))[0]
-    const row = k => { const t = trip(s, d, k); return `<span>${k === 'am' ? 'Morning' : 'Afternoon'}</span><span class="${cls(t.level)}"><b>${C.callName(t.level)}</b></span>` }
+    const row = k => { const t = trip(s, d, k); return `<span>${t.len && t.level != null ? span(t) : k === 'am' ? 'Morning' : 'Afternoon'}</span><span class="${cls(t.level)}"><b>${C.callName(t.level)}</b></span>` }
     return `<button data-day="${d}" aria-pressed="${d === day}"><b>${dayName(d)}</b>${row('am')}${row('pm')}<span class="small">${esc(worst.level ? worst.why[0] : hs.length ? `gusts to ${Math.round(Math.max(...hs.map(h => h.gust)))} kn` : '')}</span></button>`
   }).join('') + '</div>'
 }
 function drawDay() {
   const s = spot(), x = data[s.id], sky = skyOf(s, day), ev = x.ev.filter(e => e.t >= day && e.t < day + DAY), bs = C.bites(sky)
   const hs = x.f.hours.filter(h => h.t >= day && h.t < day + DAY && h.wind != null)
-  const calm = old(x) ? null : C.calmest(hs, x.ev, s, set.limits, sky, now()), harbour = s.water === 'harbour'
+  const calm = old(x) || s.hours ? null : C.calmest(hs, x.ev, s, set.limits, sky, now()), harbour = s.water === 'harbour'
   $('#day').innerHTML = `<h2>${dayName(day, true)}</h2><div class="trips">` + ['am', 'pm'].map(k => {
     const t = trip(s, day, k)
-    return `<div class="${cls(t.level)}"><h3>${k === 'am' ? 'Morning' : 'Afternoon'}, ${t12(t.from)} to ${t12(t.to)}</h3><p class="call">${C.callName(t.level)}</p><p>${esc(because(t))}</p><p>Fishing: <strong>${t.fish.label}</strong>${t.fish.why.length ? ` (${t.fish.why.join(', ')})` : ''}</p></div>`
+    return `<div class="${cls(t.level)}"><h3>${k === 'am' ? 'Morning' : 'Afternoon'}, ${t.len ? `best ${t.len} hours ` : ''}${span(t)}</h3><p class="call">${C.callName(t.level)}</p><p>${esc(because(t))}</p><p>Fishing: <strong>${t.fish.label}</strong>${t.len ? '' : `, best ${span(t.fish)}`}${t.fish.why.length ? ` (${t.fish.why.join(', ')})` : ''}</p></div>`
   }).join('') + `</div><svg id="chart" role="img" aria-label="Tide, wind and bite times through the day"></svg><p id="read"></p>
   <p class="key"><span><i style="background:var(--water)"></i>Tide</span><span><i style="background:var(--ink)"></i>Wind</span><span><i style="background:var(--no)"></i>Gusts</span><span><i style="background:var(--mag)"></i>Bite times (tall is major)</span></p>
   <div class="facts"><div><h3>Tides</h3><ul>${ev.map(e => `<li>${e.high ? 'High' : 'Low'} ${t12(e.t)}${e.h != null ? `, ${e.h.toFixed(1)} m` : ''}</li>`).join('') || '<li>No tide data for this day</li>'}</ul><p class="small">From ${esc(x.port.name)}${s.adjust ? `, adjusted ${s.adjust} min` : ''}</p></div>
@@ -150,12 +160,12 @@ function drawMap() {
   if (moving) { $('#pin').innerHTML = `<p>Drag the pin for <strong>${esc(s.name)}</strong>, or tap the right place on the map.</p><div class="row"><button class="main" id="moveSave">Save position</button><button id="moveStop">Cancel</button></div>`; return }
   if (temp) $('#pin').innerHTML = `<label>Name for this pin<input id="pinName" value="${esc(temp.name)}" maxlength="40"></label><label>Type of water<select id="pinWater">${options(WATER, temp.water)}</select></label><div class="row"><button class="main" id="pinSave">Save spot</button><button id="pinDrop">Remove pin</button></div>`
 }
-const options = (o, v) => Object.entries(o).map(([k, n]) => `<option value="${esc(k)}"${String(v) === k ? ' selected' : ''}>${esc(n)}</option>`).join('')
+const options = (o, v) => (Array.isArray(o) ? o : Object.entries(o)).map(([k, n]) => `<option value="${esc(k)}"${String(v) === String(k) ? ' selected' : ''}>${esc(n)}</option>`).join('')
 function drop(lat, lon) {
   if (!inNZ(lat, lon)) { $('#mapBox .hint').textContent = 'That’s outside the area covered by NZ tide tables.'; return }
   const near = C.nearestPorts(ports, lat, lon, 1)[0]
   $('#mapBox .hint').textContent = `Nearest tide station: ${near.name}, ${Math.round(near.km)} km away.`
-  temp = { id: 'pin' + Date.now(), name: 'New pin', lat: +lat.toFixed(3), lon: +lon.toFixed(3), port: near.id, water: 'open', adjust: 0, flood: null }
+  temp = { id: 'pin' + Date.now(), name: 'New pin', lat: +lat.toFixed(3), lon: +lon.toFixed(3), port: near.id, water: 'open', adjust: 0, flood: null, hours: 0 }
   choose(temp.id)
 }
 function keep(name, water) {
@@ -163,6 +173,7 @@ function keep(name, water) {
   spots.push(temp); temp = null; save('spots', spots); save('cur', cur); render()
 }
 
+const asFlood = v => v === '' ? null : v === 'none' ? 'none' : +v
 const inNZ = (lat, lon) => lat <= -33.5 && lat >= -48 && lon >= 165.5 && lon <= 179.4
 function big(on) { $('#mapBox').classList.toggle('full', on); $('#big').textContent = on ? 'Close map' : 'Full screen'; $('#big').setAttribute('aria-pressed', on) }
 function startMove() { const s = spot(); moving = { id: s.id, lat: s.lat, lon: s.lon }; map.setView([s.lat, s.lon], Math.max(map.getZoom(), 13)); drawMap() }
@@ -173,7 +184,7 @@ function saveMove() {
   delete data[s.id]; render()
 }
 
-const DIRS = { '': 'Not set', 0: 'North', 45: 'North-east', 90: 'East', 135: 'South-east', 180: 'South', 225: 'South-west', 270: 'West', 315: 'North-west' }
+const DIRS = [['', 'Not set'], ...['North', 'North-east', 'East', 'South-east', 'South', 'South-west', 'West', 'North-west'].map((n, i) => [i * 45, n]), ['none', 'No real current here']]
 function portWarning(s) {
   const x = data[s.id], near = C.nearestPorts(ports, s.lat, s.lon, 5).filter(p => p.km < 40)
   return Promise.all(near.map(async p => { const e = C.tideEvents(p, await table(p.ref || p.id)).find(e => e.high && e.t > now()); return e?.t })).then(ts => {
@@ -192,6 +203,7 @@ function drawSettings() {
   <label>Type of water<select id="sWater">${options(WATER, s.water)}</select></label>
   <label>Tide station<select id="sPort">${options(Object.fromEntries(near.map(p => [p.id, `${p.name}${p.km != null ? `, ${Math.round(p.km)} km` : ''}`])), s.port)}</select></label>
   <label>Shift tide times (minutes)<input id="sAdjust" type="number" step="1" min="-180" max="180" value="${+s.adjust || 0}"></label>
+  <label>Trip length<select id="sHours">${options({ 0: 'Whole morning or afternoon', ...Object.fromEntries([1, 2, 3, 4, 5, 6].map(h => [h, `Best ${h} hour${h > 1 ? 's' : ''}`])) }, s.hours)}</select></label>
   <label>Incoming tide runs towards<select id="sFlood">${options(DIRS, s.flood ?? '')}</select></label></div>
   <p class="small">Set the incoming tide direction to include wind against tide in the call.</p><p id="pw" class="warn" hidden>Tide stations near here differ by more than 45 minutes. Check the one chosen is on the same coast or harbour.</p>
   <h2>Boat limits</h2><p class="small">Below the first number is go. Above the second is no-go. In between is caution.</p>
@@ -215,7 +227,7 @@ function unpack() {
   history.replaceState(null, '', location.pathname)
   try {
     const v = JSON.parse(decodeURIComponent(escape(atob(m[1].replace(/-/g, '+').replace(/_/g, '/')))))
-    const ok = v.spots.filter(s => s && isFinite(s.lat) && isFinite(s.lon) && WATER[s.water]).map(s => ({ id: String(s.id), name: String(s.name).slice(0, 40), lat: +s.lat, lon: +s.lon, port: String(s.port), water: s.water, adjust: +s.adjust || 0, flood: s.flood == null ? null : +s.flood }))
+    const ok = v.spots.filter(s => s && isFinite(s.lat) && isFinite(s.lon) && WATER[s.water]).map(s => ({ id: String(s.id), name: String(s.name).slice(0, 40), lat: +s.lat, lon: +s.lon, port: String(s.port), water: s.water, adjust: +s.adjust || 0, flood: asFlood(s.flood ?? ''), hours: s.hours == null ? undefined : +s.hours || 0 })).map(upgrade)
     spots = [...spots.filter(s => !ok.some(o => o.id === s.id)), ...ok]; save('spots', spots)
   } catch { console.warn('Could not read the spots in that link') }
 }
@@ -240,13 +252,14 @@ document.addEventListener('click', async e => {
     try { await navigator.clipboard.writeText(u); $('#msg').textContent = 'Link copied. Open it on your other device to add your spots there.' } catch { $('#msg').textContent = u }
   }
 })
+$('#now').addEventListener('change', e => { if (e.target.id !== 'askFlood') return; const s = spot(); s.flood = asFlood(e.target.value); if (s !== temp) save('spots', spots); paint(); drawSettings() })
 $('#settings').addEventListener('change', e => {
   const t = e.target, s = spot()
   if (t.dataset.limit) { const v = parseFloat(t.value); if (!(v >= 0)) { t.value = set.limits[t.dataset.limit]; return } set.limits = { ...set.limits, [t.dataset.limit]: v }; const k = t.dataset.limit.slice(0, 4); if (set.limits[k + 'Go'] > set.limits[k + 'Max']) { set.limits[k + (t.dataset.limit.endsWith('Go') ? 'Max' : 'Go')] = v; drawSettings() } }
   else if (t.dataset.hour) { const k = t.dataset.hour.slice(0, 2), i = +t.dataset.hour[2], w = [...set[k]]; w[i] = +t.value; if (w[1] <= w[0]) w[1 - i] = i ? w[1] - 1 : w[0] + 1; set[k] = w; drawSettings() }
   else {
     s.name = $('#sName').value.trim() || s.name; s.water = $('#sWater').value; s.port = $('#sPort').value
-    s.adjust = Math.max(-180, Math.min(180, parseInt($('#sAdjust').value) || 0)); s.flood = $('#sFlood').value === '' ? null : +$('#sFlood').value
+    s.adjust = Math.max(-180, Math.min(180, parseInt($('#sAdjust').value) || 0)); s.flood = asFlood($('#sFlood').value); s.hours = +$('#sHours').value
     if (s !== temp) save('spots', spots); render(); return
   }
   save('settings', set); paint()

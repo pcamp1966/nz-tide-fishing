@@ -56,3 +56,4 @@ footer{background:var(--shoal);padding:18px 16px calc(24px + env(safe-area-inset
 .mk.moving{background:#fff;box-shadow:0 0 0 4px #a80f73;cursor:move}
 #mapBox.full{position:fixed;inset:0;z-index:2000;background:var(--bg);display:flex;flex-direction:column;padding:calc(8px + env(safe-area-inset-top)) 12px calc(10px + env(safe-area-inset-bottom))}#mapBox.full #map{flex:1;height:auto;min-height:0}body:has(#mapBox.full){overflow:hidden}
 @media(max-width:900px){#map{height:70vh}}
+.warn select{margin-top:8px;max-width:260px;display:block}

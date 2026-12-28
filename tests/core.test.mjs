@@ -30,14 +30,28 @@ test('wind against tide', () => {
 })
 test('a window takes its worst hour, and gaps give no call', () => {
   const hs = [0, 1, 2, 3].map(i => ({ ...calm, t: i * C.HOUR, gust: i === 2 ? 30 : 9 }))
-  const c = C.windowCall(hs, [], open, L, 0, 4 * C.HOUR); assert.equal(c.level, 2); assert.deepEqual(c.why, ['gusts to 30 kn'])
-  assert.equal(C.windowCall(hs, [], open, L, 0, 5 * C.HOUR).level, null)
+  const c = C.windowCall(hs, [], open, L, 0, 3 * C.HOUR); assert.equal(c.level, 2); assert.deepEqual(c.why, ['gusts to 30 kn'])
+  assert.equal(C.windowCall(hs, [], open, L, 0, 4 * C.HOUR).level, null)
 })
 test('very poor visibility leads the reason', () => {
   const hs = [0, 1].map(i => ({ ...calm, t: i * C.HOUR, gust: 19, vis: i ? 1600 : 20000 }))
-  const c = C.windowCall(hs, [], open, L, 0, 2 * C.HOUR); assert.equal(c.level, 2); assert.equal(c.why[0], 'very poor visibility')
+  const c = C.windowCall(hs, [], open, L, 0, C.HOUR); assert.equal(c.level, 2); assert.equal(c.why[0], 'very poor visibility')
 })
 test('coastal wind takes the stronger of land and sea', () => {
   const w = { hourly: { time: ['1970-01-01T00:00'], wind_speed_10m: [11], wind_gusts_10m: [7] } }
   const r = C.stronger([calm, { ...calm, t: C.HOUR }], w); assert.equal(r[0].wind, 11); assert.equal(r[0].gust, 9); assert.equal(r[1].wind, 6); assert.equal(C.stronger([calm], null)[0].wind, 6)
+})
+const dark = { sunrise: -C.DAY, sunset: C.DAY, moonrise: [], moonset: [], over: [], under: [], phase: 90 }
+test('best trip picks the safest hours and warns when it turns', () => {
+  const g = [30, 9, 9, 9, 30, 30, 30], hs = g.map((gust, i) => ({ ...calm, t: i * C.HOUR, gust }))
+  const b = C.bestTrip(hs, [], open, L, dark, 0, 6 * C.HOUR, 2)
+  assert.equal(b.from, C.HOUR); assert.equal(b.level, 1); assert.ok(b.why.includes('no-go within an hour of finishing'))
+  assert.equal(C.bestTrip(hs.map(h => ({ ...h, gust: 9 })), [], open, L, dark, 0, 5 * C.HOUR, 2).level, 0)
+  assert.equal(C.bestTrip([], [], open, L, dark, 0, 5 * C.HOUR, 2).level, null)
+})
+test('a bar is held at caution near low tide or in swell', () => {
+  const s = { water: 'bar', flood: 'none' }, H = C.HOUR, ev = [{ t: -6 * H, high: false }, { t: 0, high: true }, { t: 6 * H, high: false }, { t: 12 * H, high: true }]
+  const l = (t, o = {}) => C.hourCall({ ...calm, swell: .3, swellP: 6, ...o, t }, C.tideAt(ev, t), s, L)
+  assert.equal(l(H).level, 0); assert.equal(l(-H).level, 0); assert.equal(l(-4 * H).level, 1); assert.equal(l(2 * H).level, 1); assert.ok(l(2 * H).why.includes('outgoing tide on the bar')); assert.ok(l(5 * H).why.includes('low tide on the bar')); assert.equal(l(8 * H).level, 1); assert.equal(l(H, { swell: 1 }).level, 1); assert.equal(l(H, { swell: .6, swellP: 11 }).level, 1); assert.equal(l(H, { swell: null }).level, null)
+  assert.equal(C.hourCall({ ...calm, t: 6 * H }, C.tideAt(ev, 6 * H), { water: 'open', flood: 'none' }, L).level, 0)
 })

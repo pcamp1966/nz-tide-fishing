@@ -36,7 +36,7 @@ export function tideAt(ev, t) {
   const i = ev.findIndex(e => e.t > t)
   if (i < 1) return null
   const a = ev[i - 1], b = ev[i], f = (1 - Math.cos(Math.PI * (t - a.t) / (b.t - a.t))) / 2
-  return { h: a.h == null ? null : a.h + (b.h - a.h) * f, level: a.high ? 1 - f : f, rising: b.high, next: b }
+  return { h: a.h == null ? null : a.h + (b.h - a.h) * f, level: a.high ? 1 - f : f, rising: b.high, prev: a, next: b }
 }
 
 export function skyDay(A, lat, lon, day) {
@@ -66,23 +66,32 @@ export const bites = s => [
   ...[...s.moonrise, ...s.moonset].map(t => ({ major: false, t, from: t - HOUR / 2, to: t + HOUR / 2 }))
 ].sort((a, b) => a.t - b.t)
 
-const hits = (a, b, c, d) => a < d && c < b
+// How long two spans overlap. A bite counts only if at least half an hour of it falls in the trip.
+const shared = (a, b, c, d) => Math.max(0, Math.min(b, d) - Math.max(a, c))
 export function fishScore(sky, ev, from, to) {
-  const why = []; let n = 0
-  const b = bites(sky).filter(x => hits(x.from, x.to, from, to))
+  const why = [], half = HOUR / 2; let n = 0
+  const b = bites(sky).filter(x => shared(x.from, x.to, from, to) >= half)
   if (b.some(x => x.major)) { n += 2; why.push('major bite') } else if (b.length) { n += 1; why.push('minor bite') }
   const toPhase = Math.min(sky.phase % 180, 180 - sky.phase % 180)
   if (toPhase < 30) { n++; why.push(sky.phase > 90 && sky.phase < 270 ? 'near full moon' : 'near new moon') }
-  if ([sky.sunrise, sky.sunset].some(t => t && hits(t - HOUR, t + HOUR, from, to))) { n++; why.push('dawn or dusk') }
+  if ([sky.sunrise, sky.sunset].some(t => t && shared(t - HOUR, t + HOUR, from, to) >= half)) { n++; why.push('dawn or dusk') }
   if (ev.some(e => e.t > from && e.t < to)) { n++; why.push('tide change') }
-  return { n, label: ['Poor', 'Poor', 'Fair', 'Good', 'Excellent', 'Excellent'][n], why }
+  return { n, label: ['Poor', 'Poor', 'Fair', 'Fair', 'Good', 'Excellent'][n], why }
+}
+export function bestFishing(sky, ev, from, to, len = 2) {
+  let best = null
+  for (let t = from; t + len * HOUR <= to; t += HOUR) { const f = fishScore(sky, ev, t, t + len * HOUR); if (!best || f.n > best.n) best = { ...f, from: t, to: t + len * HOUR } }
+  return best || { ...fishScore(sky, ev, from, to), from, to }
 }
 
 export const LIMITS = { windGo: 12, windMax: 18, gustGo: 18, gustMax: 25, waveGo: 0.8, waveMax: 1.3 }
+// Starting numbers for bars, a judgement and not an official standard.
+export const BAR = { lowHours: 2, slackHours: 1, swell: 1, longSwell: 0.5, longPeriod: 10 }
 const NAMES = ['Go', 'Caution', 'No-go']
 export const callName = l => l == null ? 'No call' : NAMES[l]
 
-// spot.water: 'open' | 'harbour' | 'bar'. spot.flood: bearing the incoming tide runs towards, or null.
+// spot.water: 'open' | 'harbour' | 'bar'. spot.flood: bearing the incoming tide runs towards,
+// 'none' where there is no real stream, or null when not known yet.
 export function hourCall(h, tide, spot, L) {
   if ([h.wind, h.gust, h.code].some(v => v == null) || h.vis === undefined) return { level: null, why: ['wind data missing'] }
   if (spot.water !== 'harbour' && h.wave == null) return { level: null, why: ['wave data missing'] }
@@ -93,8 +102,16 @@ export function hourCall(h, tide, spot, L) {
   if (spot.water !== 'harbour') rate(h.wave, L.waveGo, L.waveMax, `waves ${h.wave.toFixed(1)} m`)
   if (h.vis != null) { const nm = h.vis / 1852; const l = nm < 1 ? 2 : nm < 3 ? 1 : 0; if (l) { why.push({ l, text: l > 1 ? 'very poor visibility' : 'poor visibility' }); level = Math.max(level, l) } }
   if (h.code >= 95) { why.push({ l: 2, text: 'thunderstorms' }); level = 2 }
+  if (spot.water === 'bar') {
+    if (!tide || h.swell == null) return { level: null, why: ['tide or swell data missing for the bar'] }
+    const bar = [] // Maritime NZ: aim to cross at high water and avoid the outgoing tide
+    if (tide.rising ? h.t - tide.prev.t <= BAR.lowHours * HOUR : tide.next.t - h.t <= BAR.lowHours * HOUR) bar.push('low tide on the bar')
+    else if (!tide.rising && h.t - tide.prev.t > BAR.slackHours * HOUR) bar.push('outgoing tide on the bar')
+    if (h.swell >= BAR.swell || (h.swell >= BAR.longSwell && h.swellP >= BAR.longPeriod)) bar.push('swell on the bar')
+    for (const text of bar) { why.push({ l: 1, text }); level = Math.max(level, 1) }
+  }
   let against = null
-  if (spot.flood != null && tide) {
+  if (typeof spot.flood === 'number' && tide) {
     const stream = tide.rising ? spot.flood : (spot.flood + 180) % 360
     const diff = Math.abs(((h.dir - stream) % 360 + 540) % 360 - 180) // wind blows FROM dir, so 0 = head on
     const running = tide.level > 0.07 && tide.level < 0.93
@@ -105,8 +122,8 @@ export function hourCall(h, tide, spot, L) {
 }
 
 export function windowCall(hours, ev, spot, L, from, to, sky) {
-  const hs = hours.filter(h => h.t >= from && h.t < to)
-  if (hs.length < Math.round((to - from) / HOUR)) return { level: null, why: ['forecast missing'] }
+  const hs = hours.filter(h => h.t >= from && h.t <= to) // both ends count: you still have to get home
+  if (hs.length < Math.round((to - from) / HOUR) + 1) return { level: null, why: ['forecast missing'] }
   const cs = hs.map(h => hourCall(h, tideAt(ev, h.t), spot, L))
   const none = cs.find(c => c.level == null)
   if (none) return none
@@ -118,10 +135,24 @@ export function windowCall(hours, ev, spot, L, from, to, sky) {
     if (text.has('gusts')) why.push(`gusts to ${Math.round(max('gust'))} kn`)
     if (text.has('wind') && cs.some(c => c.why.some(w => /^wind \d/.test(w)))) why.push(`wind to ${Math.round(max('wind'))} kn`)
     if (text.has('waves')) why.push(`waves to ${max('wave').toFixed(1)} m`)
-    for (const w of ['wind against tide', 'thunderstorms', 'very poor visibility', 'poor visibility']) if (!why.includes(w) && cs.some(c => c.why.includes(w))) why.push(w)
+    for (const w of ['wind against tide', 'low tide on the bar', 'outgoing tide on the bar', 'swell on the bar', 'thunderstorms', 'very poor visibility', 'poor visibility']) if (!why.includes(w) && cs.some(c => c.why.includes(w))) why.push(w)
   }
   if (sky && (from < sky.sunrise - HOUR / 2 || to > sky.sunset)) { level = Math.max(level, 1); why.push('part of it is in the dark') }
   return { level, why, wind: max('wind'), gust: max('gust'), wave: max('wave') }
+}
+
+// Best trip of a set length inside a morning or afternoon: safest first, then best fishing, then lightest gusts.
+export function bestTrip(hours, ev, spot, L, sky, from, to, len) {
+  let best = null
+  for (let t = from; t + len * HOUR <= to; t += HOUR) {
+    const end = t + len * HOUR, c = windowCall(hours, ev, spot, L, t, end, sky)
+    if (c.level == null) { best ??= { ...c, from: t, to: end, fish: fishScore(sky, ev, t, end), s: Infinity }; continue }
+    const next = hours.find(h => h.t === end + HOUR), after = next ? hourCall(next, tideAt(ev, next.t), spot, L).level : null
+    if (after === 2 && c.level < 2) { c.level = 1; c.why = [...c.why, 'no-go within an hour of finishing'] }
+    const fish = fishScore(sky, ev, t, end), s = c.level * 1000 - fish.n * 50 + c.gust
+    if (!best || s < best.s) best = { ...c, from: t, to: end, fish, s }
+  }
+  return best
 }
 
 export function calmest(hours, ev, spot, L, sky, now, len = 3) {
